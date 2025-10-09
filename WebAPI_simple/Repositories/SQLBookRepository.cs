@@ -16,25 +16,56 @@ namespace WebAPI_simple.Repositories
         }
 
 
-        public List<BookWithAuthorAndPublisherDTO> GetAllBooks()
+        public List<BookWithAuthorAndPublisherDTO> GetAllBooks(
+            string? filterOn = null,
+            string? filterQuery = null,
+            string? sortBy = null,
+            bool isAscending = true,
+            int pageNumber = 1,
+            int pageSize = 1000)
         {
-            var allBooks = _dbContext.Books.Select(Books => new BookWithAuthorAndPublisherDTO()
+            var allBooks = _dbContext.Books
+                .Include(b => b.Publisher)
+                .Include(b => b.Book_Authors)
+                    .ThenInclude(ba => ba.Author)
+                .Select(b => new BookWithAuthorAndPublisherDTO
+                {
+                    Id = b.Id,
+                    Title = b.Title,
+                    Description = b.Description,
+                    IsRead = b.IsRead,
+                    DateRead = b.IsRead ? b.DateRead : null,
+                    Rate = b.IsRead ? b.Rate : null,
+                    Genre = b.Genre,
+                    CoverUrl = b.CoverUrl,
+                    PublisherName = b.Publisher.Name,
+                    AuthorNames = b.Book_Authors.Select(a => a.Author.FullName).ToList()
+                })
+                .AsQueryable();
+
+            // Filter
+            if (!string.IsNullOrWhiteSpace(filterOn) && !string.IsNullOrWhiteSpace(filterQuery))
             {
-                Id = Books.Id,
-                Title = Books.Title,
-                Description = Books.Description,
-                IsRead = Books.IsRead,
+                if (filterOn.Equals("title", StringComparison.OrdinalIgnoreCase))
+                    allBooks = allBooks.Where(x => x.Title.Contains(filterQuery));
+                else if (filterOn.Equals("genre", StringComparison.OrdinalIgnoreCase))
+                    allBooks = allBooks.Where(x => x.Genre.Contains(filterQuery));
+            }
 
-                DateRead = Books.IsRead ? Books.DateRead.Value : null,
-                Rate = Books.IsRead ? Books.Rate.Value : null,
-                Genre = Books.Genre,
-                CoverUrl = Books.CoverUrl,
-                PublisherName = Books.Publisher.Name,
+            // Sort
+            if (!string.IsNullOrWhiteSpace(sortBy))
+            {
+                if (sortBy.Equals("title", StringComparison.OrdinalIgnoreCase))
+                    allBooks = isAscending ? allBooks.OrderBy(x => x.Title) : allBooks.OrderByDescending(x => x.Title);
+                else if (sortBy.Equals("publisher", StringComparison.OrdinalIgnoreCase))
+                    allBooks = isAscending ? allBooks.OrderBy(x => x.PublisherName) : allBooks.OrderByDescending(x => x.PublisherName);
+            }
 
-                AuthorNames = Books.Book_Authors.Select(n => n.Author.FullName).ToList()
-            }).ToList();
-            return allBooks;
+            // Pagination
+            var skipResults = (pageNumber - 1) * pageSize;
+            return allBooks.Skip(skipResults).Take(pageSize).ToList();
         }
+
 
         public BookWithAuthorAndPublisherDTO GetBookById(int id)
         {
@@ -59,23 +90,22 @@ namespace WebAPI_simple.Repositories
 
         public AddBookRequestDTO AddBook(AddBookRequestDTO addBookRequestDTO)
         {
-
             var bookDomainModel = new Book
             {
                 Title = addBookRequestDTO.Title,
                 Description = addBookRequestDTO.Description,
-                IsRead = addBookRequestDTO.IsRead,
-                DateRead = addBookRequestDTO.DateRead,
-                Rate = addBookRequestDTO.Rate,
-                Genre = addBookRequestDTO.Genre,
+                // Removed IsRead as AddBookRequestDTO does not have this property
+                DateRead = addBookRequestDTO.Rate > 0 ? DateTime.UtcNow : null, // Example: Set DateRead if Rate is greater than 0
+                Rate = (int?)addBookRequestDTO.Rate, // Explicitly cast double to nullable int
+                // Removed Genre assignment as AddBookRequestDTO does not have this property
+                // Genre = addBookRequestDTO.Genre,
                 CoverUrl = addBookRequestDTO.CoverUrl,
-                DateAdded = addBookRequestDTO.DateAdded,
+                DateAdded = DateTime.UtcNow,
                 PublisherID = addBookRequestDTO.PublisherID
             };
 
             _dbContext.Books.Add(bookDomainModel);
             _dbContext.SaveChanges();
-
 
             foreach (var id in addBookRequestDTO.AuthorIds)
             {
@@ -95,17 +125,19 @@ namespace WebAPI_simple.Repositories
         {
             var bookDomain = _dbContext.Books.FirstOrDefault(n => n.Id == id);
 
-
             if (bookDomain != null)
             {
                 bookDomain.Title = bookDTO.Title;
                 bookDomain.Description = bookDTO.Description;
-                bookDomain.IsRead = bookDTO.IsRead;
-                bookDomain.DateRead = bookDTO.DateRead;
-                bookDomain.Rate = bookDTO.Rate;
-                bookDomain.Genre = bookDTO.Genre;
+
+                // Removed reference to bookDTO.IsRead as AddBookRequestDTO does not have this property
+                if (bookDomain.IsRead && bookDTO.Rate > 0)
+                {
+                    bookDomain.DateRead = DateTime.UtcNow; // Example: Set DateRead to current time if IsRead is true
+                }
+
+                bookDomain.Rate = (int?)bookDTO.Rate; // Explicitly cast double to nullable int
                 bookDomain.CoverUrl = bookDTO.CoverUrl;
-                bookDomain.DateAdded = bookDTO.DateAdded;
                 bookDomain.PublisherID = bookDTO.PublisherID;
                 _dbContext.SaveChanges();
             }
@@ -116,7 +148,6 @@ namespace WebAPI_simple.Repositories
                 _dbContext.Books_Authors.RemoveRange(authorDomain);
                 _dbContext.SaveChanges();
             }
-
 
             foreach (var authorid in bookDTO.AuthorIds)
             {
@@ -130,7 +161,6 @@ namespace WebAPI_simple.Repositories
                 _dbContext.SaveChanges();
             }
             return bookDTO;
-
         }
 
 
